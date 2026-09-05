@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
-import { ArrowLeft, MessageCircle, Send, Bot, User, CheckCircle, Star, TrendingUp, Brain } from 'lucide-react';
+import { ArrowLeft, MessageCircle, Send, Bot, User, CheckCircle, Star, TrendingUp, Brain, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import { useToast } from '../hooks/use-toast';
 
 interface InterviewMessage {
   id: string;
@@ -14,42 +15,27 @@ interface InterviewMessage {
 }
 
 interface InterviewResult {
-  score: number;
-  feedback: {
+  overallScore: number;
+  grade: string;
+  categoryScores: {
     category: string;
     score: number;
     comment: string;
   }[];
   overallFeedback: string;
-  suggestions: string[];
+  topStrengths: string[];
+  areasToImprove: string[];
 }
 
-const interviewQuestions = [
-  {
-    id: 1,
-    question: "Can you tell me about yourself and why you're interested in this role?",
-    tips: "Focus on your relevant skills, experiences, and career goals. Keep it concise and professional."
-  },
-  {
-    id: 2,  
-    question: "Describe a challenging project you worked on. How did you approach it and what was the outcome?",
-    tips: "Use the STAR method (Situation, Task, Action, Result) to structure your response."
-  },
-  {
-    id: 3,
-    question: "What are your greatest strengths and how do they relate to this position?",
-    tips: "Choose strengths that are relevant to the role and provide specific examples."
-  },
-  {
-    id: 4,
-    question: "Where do you see yourself in 5 years?",
-    tips: "Show ambition while aligning with the company's growth opportunities."
-  }
-];
+// Globals for Web Speech API
+const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const synth = window.speechSynthesis;
 
 export function InterviewPage() {
   const { state, navigateToPage } = useApp();
   const currentUser = state.currentUser;
+  const { toast } = useToast();
+
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [messages, setMessages] = useState<InterviewMessage[]>([]);
   const [currentAnswer, setCurrentAnswer] = useState('');
@@ -57,119 +43,193 @@ export function InterviewPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<InterviewResult | null>(null);
 
+  const [currentQuestionData, setCurrentQuestionData] = useState<{ question: string; tip: string; topic: string } | null>(null);
+  const [qaHistory, setQaHistory] = useState<{ question: string; answer: string; score?: number }[]>([]);
+
+  // Speech states
+  const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(true); // TTS enabled by default
+  const recognitionRef = useRef<any>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    // Start with the first question
-    if (messages.length === 0) {
-      const firstMessage: InterviewMessage = {
-        id: 'msg-0',
-        type: 'interviewer',
-        content: `Hello ${currentUser?.personalDetails.fullName || 'there'}! I'm your AI interviewer. I'll be asking you a few questions to help assess your interview skills. Are you ready to begin?`,
-        timestamp: new Date()
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isProcessing]);
+
+  useEffect(() => {
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.onresult = (event: any) => {
+        let finalTranscript = '';
+        let interimTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript;
+          } else {
+            interimTranscript += event.results[i][0].transcript;
+          }
+        }
+        if (finalTranscript) {
+          setCurrentAnswer(prev => prev + (prev ? ' ' : '') + finalTranscript);
+        }
       };
-      
-      setMessages([firstMessage]);
-      
-      // Add the first actual question after a delay
-      setTimeout(() => {
-        const questionMessage: InterviewMessage = {
-          id: 'msg-1',
+      recognition.onerror = (event: any) => {
+        console.error("Speech recognition error", event.error);
+        setIsListening(false);
+      };
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+      recognitionRef.current = recognition;
+    }
+
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+      synth.cancel();
+    };
+  }, []);
+
+  const speak = (text: string) => {
+    if (!isSpeaking) return;
+    synth.cancel(); // Stop current speaking
+    const utterance = new SpeechSynthesisUtterance(text);
+    // Optional: pick a specific voice if desired
+    synth.speak(utterance);
+  };
+
+  const toggleListening = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+    } else {
+      if (!recognitionRef.current) {
+        toast({ title: 'Not supported', description: 'Speech recognition is not supported in this browser.', variant: 'destructive' });
+        return;
+      }
+      setCurrentAnswer('');
+      recognitionRef.current.start();
+      setIsListening(true);
+    }
+  };
+
+  const fetchNextQuestion = async () => {
+    if (!currentUser) return;
+    setIsProcessing(true);
+    try {
+      const res = await fetch('http://localhost:3001/api/interview/question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userProfile: currentUser,
+          mode: 'general',
+          previousTopics: qaHistory.map(qa => qa.question) // Hack: using past questions to avoid repetition
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setCurrentQuestionData(data);
+        const msg: InterviewMessage = {
+          id: `msg-${Date.now()}`,
           type: 'interviewer',
-          content: interviewQuestions[0].question,
+          content: data.question,
           timestamp: new Date()
         };
-        setMessages(prev => [...prev, questionMessage]);
-      }, 1500);
+        setMessages(prev => [...prev, msg]);
+        speak(data.question);
+      } else {
+        throw new Error("Failed to fetch question");
+      }
+    } catch (err) {
+      toast({ title: 'Error', description: 'Failed to load question from AI.', variant: 'destructive' });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Start interview on mount
+  useEffect(() => {
+    if (messages.length === 0 && currentUser && !isProcessing) {
+      const greeting = `Hello ${currentUser.personalDetails.fullName}! I'm your AI interviewer. Let's begin our session.`;
+      setMessages([{
+        id: 'msg-0',
+        type: 'interviewer',
+        content: greeting,
+        timestamp: new Date()
+      }]);
+      speak(greeting);
+      setTimeout(fetchNextQuestion, 2000);
     }
   }, [currentUser]);
 
-  const handleSendAnswer = () => {
-    if (!currentAnswer.trim()) return;
+  const handleSendAnswer = async () => {
+    if (!currentAnswer.trim() || !currentQuestionData) return;
+    
+    // Stop recording if active
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+    }
 
-    // Add candidate's answer to messages
-    const answerMessage: InterviewMessage = {
+    const answerMsg: InterviewMessage = {
       id: `msg-${Date.now()}`,
       type: 'candidate',
       content: currentAnswer,
       timestamp: new Date()
     };
-
-    setMessages(prev => [...prev, answerMessage]);
+    setMessages(prev => [...prev, answerMsg]);
+    
+    const submittedAnswer = currentAnswer;
+    const currentQ = currentQuestionData.question;
     setCurrentAnswer('');
     setIsProcessing(true);
 
-    // Simulate AI processing time
-    setTimeout(() => {
-      setIsProcessing(false);
+    try {
+      // Evaluate Answer
+      const evalRes = await fetch('http://localhost:3001/api/interview/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: currentQ, answer: submittedAnswer, mode: 'general' })
+      });
+      const evalData = await evalRes.json();
       
-      if (currentQuestionIndex < interviewQuestions.length - 1) {
-        // Move to next question
-        const nextIndex = currentQuestionIndex + 1;
-        setCurrentQuestionIndex(nextIndex);
-        
-        const nextQuestionMessage: InterviewMessage = {
-          id: `msg-${Date.now() + 1}`,
-          type: 'interviewer',
-          content: interviewQuestions[nextIndex].question,
-          timestamp: new Date()
-        };
-        
-        setMessages(prev => [...prev, nextQuestionMessage]);
+      const newQaItem = { question: currentQ, answer: submittedAnswer, score: evalData.score || 0 };
+      const updatedHistory = [...qaHistory, newQaItem];
+      setQaHistory(updatedHistory);
+
+      // Check if we continue or finish
+      if (currentQuestionIndex < 3) { // 4 questions total
+        setCurrentQuestionIndex(prev => prev + 1);
+        await fetchNextQuestion();
       } else {
-        // Interview completed
-        const completionMessage: InterviewMessage = {
+        setInterviewCompleted(true);
+        const finishMsg = "Thank you for completing the interview! I'm now compiling your final performance report.";
+        setMessages(prev => [...prev, {
           id: `msg-final`,
           type: 'interviewer',
-          content: "Thank you for completing the interview! I'm now analyzing your responses and will provide detailed feedback shortly.",
+          content: finishMsg,
           timestamp: new Date()
-        };
-        
-        setMessages(prev => [...prev, completionMessage]);
-        setInterviewCompleted(true);
-        
-        // Generate mock results
-        setTimeout(() => {
-          generateInterviewResults();
-        }, 2000);
+        }]);
+        speak(finishMsg);
+
+        // Generate Summary
+        const sumRes = await fetch('http://localhost:3001/api/interview/summary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qaHistory: updatedHistory, mode: 'general' })
+        });
+        const sumData = await sumRes.json();
+        if (sumData.ok) setResult(sumData);
       }
-    }, 1500);
-  };
-
-  const generateInterviewResults = () => {
-    const mockResult: InterviewResult = {
-      score: 82,
-      feedback: [
-        {
-          category: "Communication Skills",
-          score: 85,
-          comment: "Clear and articulate responses with good structure. Consider adding more specific examples."
-        },
-        {
-          category: "Technical Knowledge", 
-          score: 80,
-          comment: "Demonstrated solid understanding of technical concepts. Could benefit from deeper explanations."
-        },
-        {
-          category: "Problem Solving",
-          score: 78,
-          comment: "Good approach to problem-solving scenarios. Try to elaborate more on your thought process."
-        },
-        {
-          category: "Enthusiasm & Fit",
-          score: 85,
-          comment: "Showed genuine interest in the role and company. Passion comes through clearly."
-        }
-      ],
-      overallFeedback: "Overall, this was a solid interview performance. You demonstrated good communication skills and technical knowledge. Your responses were well-structured and showed enthusiasm for the role. Focus on providing more specific examples and quantifying your achievements to make an even stronger impression.",
-      suggestions: [
-        "Practice the STAR method (Situation, Task, Action, Result) for behavioral questions",
-        "Prepare specific examples that demonstrate your key skills with quantifiable results",
-        "Research the company more deeply to show genuine interest and cultural fit",
-        "Work on confident body language and maintaining eye contact during virtual interviews",
-        "Prepare thoughtful questions to ask the interviewer about the role and company"
-      ]
-    };
-
-    setResult(mockResult);
+    } catch (err) {
+      toast({ title: 'Error', description: 'Failed to process answer.', variant: 'destructive' });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const getScoreColor = (score: number) => {
@@ -178,29 +238,16 @@ export function InterviewPage() {
     return "text-destructive";
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSendAnswer();
-    }
-  };
-
   if (!currentUser) return null;
 
   if (result) {
     return (
       <div className="min-h-screen bg-background">
-        {/* Header */}
         <div className="border-b border-border bg-card/50 backdrop-blur-sm">
           <div className="container mx-auto px-6 py-4">
             <div className="flex items-center gap-4">
-              <Button
-                variant="ghost"
-                onClick={() => navigateToPage('dashboard')}
-                className="btn-ghost"
-              >
-                <ArrowLeft className="w-4 h-4 mr-2" />
-                Back to Dashboard
+              <Button variant="ghost" onClick={() => navigateToPage('dashboard')} className="btn-ghost">
+                <ArrowLeft className="w-4 h-4 mr-2" /> Back to Dashboard
               </Button>
               <div>
                 <h1 className="text-2xl font-bold text-foreground">Interview Results</h1>
@@ -211,52 +258,34 @@ export function InterviewPage() {
         </div>
 
         <div className="container mx-auto px-6 py-8 max-w-4xl">
-          {/* Overall Score */}
-          <Card className="card-elevated p-8 text-center mb-8 animate-fade-in">
+          <Card className="card-elevated p-8 text-center mb-8">
             <div className="w-20 h-20 bg-gradient-primary rounded-full flex items-center justify-center mx-auto mb-6">
               <CheckCircle className="w-10 h-10 text-primary-foreground" />
             </div>
-            
             <h2 className="text-3xl font-bold text-foreground mb-2">Interview Complete!</h2>
-            <div className={`text-6xl font-bold mb-4 ${getScoreColor(result.score)}`}>
-              {result.score}/100
+            <div className={`text-6xl font-bold mb-4 ${getScoreColor(result.overallScore)}`}>
+              {result.overallScore}/100
             </div>
-            
             <div className="flex items-center justify-center gap-2 mb-4">
               {[...Array(5)].map((_, i) => (
-                <Star 
-                  key={i} 
-                  className={`w-6 h-6 ${
-                    i < Math.floor(result.score / 20) 
-                      ? 'text-warning fill-warning' 
-                      : 'text-muted-foreground'
-                  }`} 
-                />
+                <Star key={i} className={`w-6 h-6 ${i < Math.floor(result.overallScore / 20) ? 'text-warning fill-warning' : 'text-muted-foreground'}`} />
               ))}
             </div>
-            
-            <p className="text-lg text-muted-foreground">
-              {result.score >= 80 ? 'Excellent Performance!' :
-               result.score >= 60 ? 'Good Performance' : 'Room for Improvement'}
-            </p>
+            <p className="text-lg font-semibold text-muted-foreground">Grade: {result.grade}</p>
           </Card>
 
-          {/* Detailed Feedback */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-            {result.feedback.map((feedback, index) => (
-              <Card key={index} className="card-elevated p-6 animate-slide-up" style={{ animationDelay: `${index * 0.1}s` }}>
+            {result.categoryScores?.map((feedback, index) => (
+              <Card key={index} className="card-elevated p-6">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="font-semibold text-foreground">{feedback.category}</h3>
-                  <Badge variant="secondary" className={getScoreColor(feedback.score)}>
-                    {feedback.score}/100
-                  </Badge>
+                  <Badge variant="secondary" className={getScoreColor(feedback.score)}>{feedback.score}/100</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">{feedback.comment}</p>
               </Card>
             ))}
           </div>
 
-          {/* Overall Feedback */}
           <Card className="card-elevated p-6 mb-8">
             <div className="flex items-center gap-3 mb-4">
               <Brain className="w-5 h-5 text-primary" />
@@ -265,43 +294,37 @@ export function InterviewPage() {
             <p className="text-muted-foreground leading-relaxed">{result.overallFeedback}</p>
           </Card>
 
-          {/* Improvement Suggestions */}
-          <Card className="card-elevated p-6 mb-8">
-            <div className="flex items-center gap-3 mb-4">
-              <TrendingUp className="w-5 h-5 text-accent" />
-              <h3 className="text-lg font-semibold text-foreground">Suggestions for Improvement</h3>
-            </div>
-            <div className="space-y-3">
-              {result.suggestions.map((suggestion, index) => (
-                <div key={index} className="flex items-start gap-3">
-                  <div className="w-2 h-2 bg-accent rounded-full mt-2 flex-shrink-0"></div>
-                  <p className="text-sm text-muted-foreground">{suggestion}</p>
-                </div>
-              ))}
-            </div>
-          </Card>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+            <Card className="card-elevated p-6">
+              <div className="flex items-center gap-3 mb-4">
+                <TrendingUp className="w-5 h-5 text-success" />
+                <h3 className="text-lg font-semibold text-foreground">Top Strengths</h3>
+              </div>
+              <ul className="space-y-2">
+                {result.topStrengths?.map((s, i) => <li key={i} className="text-sm text-muted-foreground">• {s}</li>)}
+              </ul>
+            </Card>
+            <Card className="card-elevated p-6">
+              <div className="flex items-center gap-3 mb-4">
+                <TrendingUp className="w-5 h-5 text-destructive" />
+                <h3 className="text-lg font-semibold text-foreground">Areas to Improve</h3>
+              </div>
+              <ul className="space-y-2">
+                {result.areasToImprove?.map((s, i) => <li key={i} className="text-sm text-muted-foreground">• {s}</li>)}
+              </ul>
+            </Card>
+          </div>
 
-          {/* Action Buttons */}
           <div className="flex justify-center gap-4">
             <Button
               onClick={() => {
-                setMessages([]);
-                setCurrentQuestionIndex(0);
-                setInterviewCompleted(false);
-                setResult(null);
+                setMessages([]); setCurrentQuestionIndex(0); setInterviewCompleted(false); setResult(null); setQaHistory([]); setCurrentQuestionData(null);
               }}
-              variant="outline"
-              className="btn-ghost"
+              variant="outline" className="btn-ghost"
             >
               Practice Again
             </Button>
-            
-            <Button
-              onClick={() => navigateToPage('resume-analyzer')}
-              className="btn-accent"
-            >
-              Improve Resume
-            </Button>
+            <Button onClick={() => navigateToPage('dashboard')} className="btn-accent">Finish</Button>
           </div>
         </div>
       </div>
@@ -310,72 +333,47 @@ export function InterviewPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Header */}
       <div className="border-b border-border bg-card/50 backdrop-blur-sm">
         <div className="container mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
-              <Button
-                variant="ghost"
-                onClick={() => navigateToPage('dashboard')}
-                className="btn-ghost"
-              >
-                <ArrowLeft className="w-4 h-4 mr-2" />
-                Back to Dashboard
+              <Button variant="ghost" onClick={() => { synth.cancel(); navigateToPage('dashboard'); }} className="btn-ghost">
+                <ArrowLeft className="w-4 h-4 mr-2" /> Back to Dashboard
               </Button>
               <div>
-                <h1 className="text-2xl font-bold text-foreground">Mock Interview Simulator</h1>
-                <p className="text-muted-foreground">Practice with AI and get performance feedback</p>
+                <h1 className="text-2xl font-bold text-foreground">AI Voice Interview</h1>
+                <p className="text-muted-foreground">Practice speaking naturally with AI</p>
               </div>
             </div>
-            
-            <div className="text-right">
-              <div className="text-sm text-muted-foreground">Question Progress</div>
-              <div className="font-semibold">
-                {Math.min(currentQuestionIndex + 1, interviewQuestions.length)} / {interviewQuestions.length}
+            <div className="flex items-center gap-4">
+              <Button variant="outline" size="sm" onClick={() => { synth.cancel(); setIsSpeaking(!isSpeaking); }}>
+                {isSpeaking ? <Volume2 className="w-4 h-4 mr-2"/> : <VolumeX className="w-4 h-4 mr-2 text-muted-foreground"/>}
+                {isSpeaking ? 'Voice On' : 'Voice Off'}
+              </Button>
+              <div className="text-right">
+                <div className="text-sm text-muted-foreground">Progress</div>
+                <div className="font-semibold">{Math.min(currentQuestionIndex + 1, 4)} / 4</div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="container mx-auto px-6 py-8 max-w-4xl">
+      <div className="container mx-auto px-6 py-8 max-w-5xl">
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-          {/* Chat Interface */}
           <div className="lg:col-span-3">
             <Card className="card-elevated h-[60vh] flex flex-col">
-              {/* Messages */}
               <div className="flex-1 overflow-y-auto p-6 space-y-4">
                 {messages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={`flex items-start gap-3 ${
-                      message.type === 'candidate' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
+                  <div key={message.id} className={`flex items-start gap-3 ${message.type === 'candidate' ? 'justify-end' : 'justify-start'}`}>
                     {message.type === 'interviewer' && (
                       <div className="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center flex-shrink-0">
                         <Bot className="w-4 h-4 text-primary" />
                       </div>
                     )}
-                    
-                    <div
-                      className={`max-w-[80%] p-4 rounded-lg ${
-                        message.type === 'candidate'
-                          ? 'bg-primary text-primary-foreground ml-auto'
-                          : 'bg-muted/50 text-foreground'
-                      }`}
-                    >
+                    <div className={`max-w-[80%] p-4 rounded-lg ${message.type === 'candidate' ? 'bg-primary text-primary-foreground ml-auto' : 'bg-muted/50 text-foreground'}`}>
                       <p className="text-sm leading-relaxed">{message.content}</p>
-                      <p className={`text-xs mt-2 ${
-                        message.type === 'candidate' 
-                          ? 'text-primary-foreground/70' 
-                          : 'text-muted-foreground'
-                      }`}>
-                        {message.timestamp.toLocaleTimeString()}
-                      </p>
                     </div>
-
                     {message.type === 'candidate' && (
                       <div className="w-8 h-8 bg-accent/20 rounded-full flex items-center justify-center flex-shrink-0">
                         <User className="w-4 h-4 text-accent" />
@@ -383,42 +381,42 @@ export function InterviewPage() {
                     )}
                   </div>
                 ))}
-
                 {isProcessing && (
                   <div className="flex items-start gap-3">
                     <div className="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center flex-shrink-0">
                       <Bot className="w-4 h-4 text-primary animate-pulse" />
                     </div>
-                    <div className="bg-muted/50 p-4 rounded-lg">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 bg-primary rounded-full animate-bounce"></div>
-                        <div className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
-                        <div className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-                        <span className="text-xs text-muted-foreground ml-2">AI is analyzing...</span>
-                      </div>
+                    <div className="bg-muted/50 p-4 rounded-lg flex items-center gap-2">
+                      <div className="w-2 h-2 bg-primary rounded-full animate-bounce"></div>
+                      <div className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
+                      <div className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
                     </div>
                   </div>
                 )}
+                <div ref={messagesEndRef} />
               </div>
 
-              {/* Input Area */}
               {!interviewCompleted && (
-                <div className="border-t border-border p-4">
-                  <div className="flex gap-3">
+                <div className="border-t border-border p-4 bg-card">
+                  <div className="flex gap-3 relative">
+                    <Button 
+                      variant={isListening ? "destructive" : "secondary"}
+                      onClick={toggleListening}
+                      disabled={isProcessing}
+                      className="absolute left-1 top-1 h-8 w-8 p-0 z-10"
+                    >
+                      {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    </Button>
                     <Input
                       type="text"
-                      placeholder="Type your answer here..."
+                      placeholder={isListening ? "Listening..." : "Type your answer or click mic to speak..."}
                       value={currentAnswer}
                       onChange={(e) => setCurrentAnswer(e.target.value)}
-                      onKeyPress={handleKeyPress}
-                      className="flex-1 bg-muted/30"
+                      onKeyPress={(e) => e.key === 'Enter' && handleSendAnswer()}
+                      className={`flex-1 pl-12 bg-muted/30 ${isListening ? 'ring-2 ring-destructive' : ''}`}
                       disabled={isProcessing}
                     />
-                    <Button
-                      onClick={handleSendAnswer}
-                      disabled={!currentAnswer.trim() || isProcessing}
-                      className="btn-hero"
-                    >
+                    <Button onClick={handleSendAnswer} disabled={!currentAnswer.trim() || isProcessing} className="btn-hero">
                       <Send className="w-4 h-4" />
                     </Button>
                   </div>
@@ -427,39 +425,32 @@ export function InterviewPage() {
             </Card>
           </div>
 
-          {/* Question Tips Panel */}
           <div className="lg:col-span-1">
             <Card className="card-elevated p-6 sticky top-6">
               <div className="flex items-center gap-3 mb-4">
                 <MessageCircle className="w-5 h-5 text-primary" />
                 <h3 className="font-semibold text-foreground">Interview Tips</h3>
               </div>
-
-              {currentQuestionIndex < interviewQuestions.length && (
+              {currentQuestionData && (
                 <div className="space-y-4">
                   <div>
-                    <h4 className="font-medium text-sm mb-2 text-foreground">Current Question:</h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      {interviewQuestions[currentQuestionIndex]?.question}
-                    </p>
+                    <h4 className="font-medium text-xs text-muted-foreground uppercase tracking-wider mb-1">Topic</h4>
+                    <Badge variant="outline">{currentQuestionData.topic}</Badge>
                   </div>
-                  
                   <div>
-                    <h4 className="font-medium text-sm mb-2 text-foreground">Tip:</h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      {interviewQuestions[currentQuestionIndex]?.tips}
+                    <h4 className="font-medium text-sm mb-2 text-foreground">Current Tip:</h4>
+                    <p className="text-xs text-muted-foreground leading-relaxed bg-muted/50 p-3 rounded-lg border border-border">
+                      💡 {currentQuestionData.tip}
                     </p>
                   </div>
                 </div>
               )}
-
               <div className="mt-6 pt-4 border-t border-border">
-                <h4 className="font-medium text-sm mb-3 text-foreground">General Tips:</h4>
+                <h4 className="font-medium text-sm mb-3 text-foreground">Voice Controls</h4>
                 <div className="space-y-2 text-xs text-muted-foreground">
-                  <p>• Take your time to think before answering</p>
-                  <p>• Use specific examples from your experience</p>
-                  <p>• Ask clarifying questions if needed</p>
-                  <p>• Show enthusiasm and genuine interest</p>
+                  <p>• Click the Mic icon to speak your answer instead of typing.</p>
+                  <p>• Ensure your browser has microphone permissions.</p>
+                  <p>• Turn off "Voice" above to mute the interviewer.</p>
                 </div>
               </div>
             </Card>

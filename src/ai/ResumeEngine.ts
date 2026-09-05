@@ -33,9 +33,13 @@ export interface ResumeAnalysis {
   error?: boolean | string;
   message?: string;
   
-  // --- NEW FIELDS FOR NAME VALIDATION ---
+  // --- FIELDS FOR NAME VALIDATION ---
   nameOnResume: string;
   nameVerificationAlert: boolean;
+
+  // --- FIELDS FOR RESUME VALIDATION ---
+  isResume: boolean;
+  isResumeAlert: string;
 }
 
 // Check if the match object has enough content to be displayed.
@@ -67,6 +71,10 @@ export async function analyzeResume(
       message: "Please provide a resume with sufficient content to analyze.",
       nameOnResume: "", // Default values for new fields
       nameVerificationAlert: false,
+      // --- VVV FIX 1 OF 4 VVV ---
+      isResume: false,
+      isResumeAlert: "Resume text is too short.",
+      // --- ^^^ END OF FIX ^^^ ---
     };
   }
 
@@ -78,7 +86,9 @@ export async function analyzeResume(
         resumeText,
         jobTitle: goalJob || "",
         jobText: goalJobDescription || "",
-        userName, // <-- SEND USER NAME TO BACKEND
+        // Use the name from the full profile for consistency
+        userName: userProfile.personalDetails.fullName || userName,
+        userGoals: userProfile.goals || {}
       }),
     });
 
@@ -97,6 +107,10 @@ export async function analyzeResume(
           "An unknown error occurred on the server. Please check the API logs.",
         nameOnResume: "", // Default values for new fields
         nameVerificationAlert: false,
+        // --- VVV FIX 2 OF 4 VVV ---
+        isResume: false,
+        isResumeAlert: errorData.message || "An unknown error occurred on the server.",
+        // --- ^^^ END OF FIX ^^^ ---
       };
     }
 
@@ -123,10 +137,35 @@ export async function analyzeResume(
             message: `The AI failed to return a valid analysis. Please try again. (Details: ${errorMsg || 'Unknown validation error'})`,
             nameOnResume: "", // Default values for new fields
             nameVerificationAlert: false,
+            // --- VVV FIX 3 OF 4 VVV ---
+            isResume: false,
+            isResumeAlert: `The AI failed to return a valid analysis. Please try again. (Details: ${errorMsg || 'Unknown validation error'})`,
+            // --- ^^^ END OF FIX ^^^ ---
         };
     }
     
     const data = result?.data || {};
+
+    // --- VVV THIS IS THE NEW BLOCK VVV ---
+    // CRITICAL: Check if the AI flagged the text as not a resume
+    if (data.isResume === false) {
+        console.warn("AI flagged text as invalid resume.");
+        return {
+            tailoringScore: 0,
+            alignmentAnalysis: "",
+            strengths: [],
+            improvementAreas: [],
+            actionableSuggestions: [],
+            error: true,
+            // Use the specific alert message from the AI
+            message: data.isResumeAlert || "The provided text does not appear to be a professional resume.", 
+            nameOnResume: data.nameOnResume || "",
+            nameVerificationAlert: data.nameVerificationAlert || false,
+            isResume: false,
+            isResumeAlert: data.isResumeAlert || "",
+        };
+    }
+    // --- ^^^ END OF NEW BLOCK ^^^ ---
 
     // --- DETAILED STRENGTHS LOGIC (FILTER FIX) ---
     const detailedMatches: DetailedMatch[] = data.strongMatches || [];
@@ -169,6 +208,10 @@ export async function analyzeResume(
       // FINAL MAPPING FOR NEW FIELDS
       nameOnResume: data.nameOnResume || '',
       nameVerificationAlert: data.nameVerificationAlert || false,
+
+      // FINAL MAPPING FOR RESUME VALIDATION
+      isResume: data.isResume === undefined ? true : data.isResume, // Default to true if not provided
+      isResumeAlert: data.isResumeAlert || '',
     };
   } catch (error) {
     console.error("Failed to fetch from backend:", error);
@@ -183,6 +226,10 @@ export async function analyzeResume(
         "Could not connect to the analysis server. Please ensure it is running and try again.",
       nameOnResume: "",
       nameVerificationAlert: false,
+      // --- VVV FIX 4 OF 4 VVV ---
+      isResume: false,
+      isResumeAlert: "Could not connect to the analysis server. Please ensure it is running and try again.",
+      // --- ^^^ END OF FIX ^^^ ---
     };
   }
 }

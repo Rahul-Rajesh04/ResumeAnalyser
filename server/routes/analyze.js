@@ -137,19 +137,24 @@ async function analyze(req, res) {
     if (busy) return res.status(429).json({ ok: false, error: "Analyzer busy, retry shortly." });
     busy = true;
 
-    const { resumeText, jobTitle = "", jobText = "", userName = "" } = req.body || {}; // <-- ADDED userName
+    const { resumeText, jobTitle = "", jobText = "", userName = "", userGoals = {} } = req.body || {};
+    const { longTermGoal = "", shortTermGoal = "", interests = [] } = userGoals;
     if (!resumeText || typeof resumeText !== "string") {
       return res.status(400).json({ ok: false, error: "resumeText is required" });
     }
 
     const hints = deterministicHints(resumeText);
 
+
 const userPrompt = `
 SYSTEM:
 ${SYSTEM}
 
-USER PROFILE NAME:
-${userName}
+USER PROFILE:
+- Name: ${userName}
+- Long-Term Goal: ${longTermGoal}
+- Short-Term Goal: ${shortTermGoal}
+- Interests: ${interests.join(', ')}
 
 RESUME (raw text):
 ${trimResume(resumeText)}

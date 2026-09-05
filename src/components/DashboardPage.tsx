@@ -333,14 +333,14 @@ export function DashboardPage() {
           </div>
           
           {/* MODIFIED SECTION: Using grid for equal width */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <Button
               onClick={() => navigateToPage('roadmap')}
               className="btn-hero h-20 flex-col gap-2 text-base w-full"
               disabled={completeness < 50}
             >
-              <Brain className="w-6 h-6" />
-              <span>Generate Career Roadmap</span>
+              <Brain className="w-5 h-5" />
+              <span>Career Roadmap</span>
             </Button>
 
             <Button
@@ -348,8 +348,41 @@ export function DashboardPage() {
               className="btn-accent h-20 flex-col gap-2 text-base w-full"
               disabled={completeness < 30}
             >
-              <FileText className="w-6 h-6" />
+              <FileText className="w-5 h-5" />
               <span>Analyze Resume</span>
+            </Button>
+
+            <Button
+              onClick={() => navigateToPage('resume-generator')}
+              className="btn-hero h-20 flex-col gap-2 text-base w-full"
+              disabled={completeness < 30}
+            >
+              <FileText className="w-5 h-5" />
+              <span>Generate Resume</span>
+            </Button>
+
+            <Button
+              onClick={() => navigateToPage('chatbot')}
+              className="btn-accent h-20 flex-col gap-2 text-base w-full"
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span>AI Career Mentor</span>
+            </Button>
+
+            <Button
+              onClick={() => navigateToPage('interview')}
+              className="btn-hero h-20 flex-col gap-2 text-base w-full"
+            >
+              <User className="w-5 h-5" />
+              <span>Mock Voice Interview</span>
+            </Button>
+
+            <Button
+              onClick={() => navigateToPage('dsa-interview')}
+              className="btn-accent h-20 flex-col gap-2 text-base w-full"
+            >
+              <Code className="w-5 h-5" />
+              <span>Python DSA Interview</span>
             </Button>
           </div>
 

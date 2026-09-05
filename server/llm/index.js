@@ -3,15 +3,10 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { RequestQueue } = require("./queue");
-const { provider } = require("./providers/openrouter");
+const { provider } = require("./providers/gemini");
 
-// Config
-const MODELS = (process.env.OPENROUTER_MODELS || "deepseek/deepseek-chat-v3-0324:free,qwen/qwen3-8b:free")
-  .split(",")
-  .map(s => s.trim())
-  .filter(Boolean);
+const RPM = Number(process.env.QUEUE_RPM || 15); // Gemini Free Tier is 15 RPM
 
-const RPM = Number(process.env.QUEUE_RPM || 20);
 const queue = new RequestQueue(RPM);
 
 // simple persistent cache
@@ -47,27 +42,21 @@ function cacheKey(prompt, model) {
  * - Tries models in MODELS list (fallback)
  */
 async function generateJson(prompt /* string */, order /* array - ignored for now */, schema /* unused here */) {
-  // Use MODELS order (or env override). order param is ignored for now — easier to control through env.
-  for (const model of MODELS) {
-    const key = cacheKey(prompt, model);
-    if (CACHE[key]) {
-      // cached result
-      return CACHE[key];
-    }
-    // Enqueue provider call
-    try {
-      const out = await queue.push(() => provider.call(prompt, model));
-      // persist to cache
-      CACHE[key] = out;
-      // persist file (async-safe)
-      try { persistCache(); } catch(_) {}
-      return out;
-    } catch (err) {
-      console.error(`[llm] model ${model} failed: ${err.message}`);
-      // try next model
-    }
+  const model = "gemini-1.5-flash"; // Fixed to Gemini Flash
+  const key = cacheKey(prompt, model);
+  if (CACHE[key]) {
+    return CACHE[key];
   }
-  throw new Error("All LLM models failed");
+  
+  try {
+    const out = await queue.push(() => provider.call(prompt));
+    CACHE[key] = out;
+    try { persistCache(); } catch(_) {}
+    return out;
+  } catch (err) {
+    console.error(`[llm] Gemini failed: ${err.message}`);
+    throw new Error("Gemini API call failed: " + err.message);
+  }
 }
 
 module.exports = { generateJson };

@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "required": ["title", "focus", "weeks"],
+  "additionalProperties": true,
+  "properties": {
+    "title": { "type": "string" },
+    "focus": { "type": "string" },
+    "weeks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["week", "title", "focus", "tasks"],
+        "properties": {
+          "week": { "type": "number" },
+          "title": { "type": "string" },
+          "focus": { "type": "string" },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "description"],
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "description": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

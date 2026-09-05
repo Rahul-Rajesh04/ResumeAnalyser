@@ -6,6 +6,9 @@ import { DashboardPage } from '../components/DashboardPage';
 import { RoadmapPage } from '../components/RoadmapPage';
 import { ResumeAnalyzerPage } from '../components/ResumeAnalyzerPage';
 import { InterviewPage } from '../components/InterviewPage';
+import { ChatbotPage } from '../components/ChatbotPage';
+import { ResumeGeneratorPage } from '../components/ResumeGeneratorPage';
+import { DSAInterviewPage } from '../components/DSAInterviewPage';
 
 function AppContent() {
   const { state } = useApp();
@@ -24,6 +27,12 @@ function AppContent() {
         return <ResumeAnalyzerPage />;
       case 'interview':
         return <InterviewPage />;
+      case 'chatbot':
+        return <ChatbotPage />;
+      case 'resume-generator':
+        return <ResumeGeneratorPage />;
+      case 'dsa-interview':
+        return <DSAInterviewPage />;
       default:
         return <WelcomePage />;
     }

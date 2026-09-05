@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "required": ["sections"],
+  "additionalProperties": true,
+  "properties": {
+    "sections": {
+      "type": "object",
+      "required": ["summary", "skills", "experience", "projects", "education"],
+      "properties": {
+        "summary": { "type": "string" },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["category", "items"],
+            "properties": {
+              "category": { "type": "string" },
+              "items": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "experience": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["company", "position", "duration", "bullets"],
+            "properties": {
+              "company": { "type": "string" },
+              "position": { "type": "string" },
+              "duration": { "type": "string" },
+              "bullets": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "technologies", "bullets"],
+            "properties": {
+              "title": { "type": "string" },
+              "technologies": { "type": "array", "items": { "type": "string" } },
+              "bullets": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "education": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["degree", "institution", "year"],
+            "properties": {
+              "degree": { "type": "string" },
+              "institution": { "type": "string" },
+              "year": { "type": "string" }
+            }
+          }
+        },
+        "certifications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "issuer", "date"],
+            "properties": {
+              "name": { "type": "string" },
+              "issuer": { "type": "string" },
+              "date": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
